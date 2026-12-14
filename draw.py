@@ -5,8 +5,9 @@ import numpy as np
 import pyqtgraph as pg
 import ctypes 
 import time
-import win32com.client as win32
 from io import StringIO
+from pathlib import Path
+import PyQt5
 from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
                              QHBoxLayout, QPushButton, QLabel, QFileDialog, 
                              QDoubleSpinBox, QCheckBox, QMessageBox, QFrame, 
@@ -16,7 +17,27 @@ from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
                              QDialogButtonBox, QAbstractItemView, QListView)
 
 from PyQt5.QtGui import QFont, QColor, QPalette, QIcon, QBrush, QPainter, QPen, QCursor
-from PyQt5.QtCore import Qt, QThread, pyqtSignal, QTimer, QRectF, QPointF
+from PyQt5.QtCore import Qt, QThread, pyqtSignal, QTimer, QRectF, QPointF, QCoreApplication, QLibraryInfo
+
+
+def configure_qt_plugin_path():
+    """Recover the bundled plugin path when Qt loses non-ASCII install paths."""
+    configured = QLibraryInfo.location(QLibraryInfo.PluginsPath)
+    if not os.path.isdir(configured):
+        bundled = Path(PyQt5.__file__).resolve().parent / 'Qt5' / 'plugins'
+        if bundled.is_dir():
+            QCoreApplication.addLibraryPath(str(bundled))
+
+
+configure_qt_plugin_path()
+
+
+def merge_signed_words(high, low):
+    """Combine signed or unsigned 16-bit words into exact signed 32-bit values."""
+    high = np.asarray(high, dtype=np.int64) & 0xFFFF
+    low = np.asarray(low, dtype=np.int64) & 0xFFFF
+    combined = (high << 16) | low
+    return np.where(combined >= 0x80000000, combined - 0x100000000, combined)
 
 # === [新增] 导入 Word COM 接口库 ===
 try:
@@ -52,7 +73,7 @@ def set_window_icon(target_obj):
 try:
     myappid = 'mycompany.oscilloscope.pro.final_v26_XY_measure'
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(myappid)
-except ImportError:
+except (AttributeError, OSError):
     pass
 
 # === 全局配置 ===
@@ -485,8 +506,8 @@ class FileLoaderThread(QThread):
                 # 强制转数值
                 for col in df.columns:
                     df[col] = pd.to_numeric(df[col], errors='coerce')
-                # 压缩内存
-                df = df.astype(np.float32)
+                # float64 可精确表示完整的 32 位位置值和状态字。
+                df = df.astype(np.float64)
                 # 清理列名空格
                 df.columns = df.columns.str.strip()
                 
@@ -521,6 +542,8 @@ class DotPreparerThread(QThread):
             x_downsampled = self.time_axis[indices]
             
             for col in self.df.columns:
+                if self.isInterruptionRequested():
+                    return
                 y_downsampled = self.df[col].values[indices]
                 dots_data[col] = (x_downsampled, y_downsampled)
             
@@ -682,8 +705,10 @@ class ProOscilloscope(QMainWindow):
         super().resizeEvent(event)
 
     def closeEvent(self, event):
-        if self.loader and self.loader.isRunning(): self.loader.terminate(); self.loader.wait()
-        if self.dot_worker and self.dot_worker.isRunning(): self.dot_worker.terminate(); self.dot_worker.wait()
+        for worker in (self.loader, self.dot_worker):
+            if worker and worker.isRunning():
+                worker.requestInterruption()
+                worker.wait()
         event.accept()
 
     def open_merge_manager(self):
@@ -707,10 +732,8 @@ class ProOscilloscope(QMainWindow):
                     for name, h_col, l_col in dialog.pending_merges:
                         low_vals = self.df[l_col].fillna(0).astype(np.int64).values
                         high_vals = self.df[h_col].fillna(0).astype(np.int64).values
-                        merged = (high_vals << 16) | (low_vals & 0xFFFF)
-                        mask = merged >= 0x80000000
-                        merged[mask] -= 0x100000000
-                        self.df[name] = merged.astype(np.float32)
+                        merged = merge_signed_words(high_vals, low_vals)
+                        self.df[name] = merged.astype(np.float64)
                         self.hidden_cols.add(h_col)
                         self.hidden_cols.add(l_col)
                     need_refresh = True
@@ -1030,11 +1053,13 @@ class ProOscilloscope(QMainWindow):
         if self.df is None: return
         try:
             rate = self.spin_rate.value()
-            self.time_axis = np.arange(len(self.df), dtype=np.float32) * rate
+            self.time_axis = np.arange(len(self.df), dtype=np.float64) * rate
             self.update_plot()
             self.btn_load.setEnabled(True)
             self.chk_dots.setEnabled(False)
-            if self.dot_worker and self.dot_worker.isRunning(): self.dot_worker.terminate(); self.dot_worker.wait()
+            if self.dot_worker and self.dot_worker.isRunning():
+                self.dot_worker.requestInterruption()
+                self.dot_worker.wait()
             self.dot_worker = DotPreparerThread(self.df, self.time_axis)
             self.dot_worker.finished_signal.connect(self.on_dots_prepared)
             self.dot_worker.start()
@@ -1044,12 +1069,18 @@ class ProOscilloscope(QMainWindow):
             QMessageBox.critical(self, "计算错误", str(e))
 
     def on_dots_prepared(self, dots_data):
+        if self.sender() is not self.dot_worker:
+            return
         self.dots_cache = dots_data
         self.chk_dots.setEnabled(True)
         self.status_label.setText(f" 就绪 | {len(self.df)} 行")
         self.loading_overlay.stop()
 
     def cleanup_plot(self):
+        # Clear data while each curve still has its ViewBox. During scene
+        # removal Qt may temporarily reparent items to the graphics widget.
+        for trace in self.trace_dict.values():
+            trace['curve'].clear()
         if self.proxy: 
             try: self.proxy.disconnect()
             except: pass
@@ -1115,12 +1146,17 @@ class ProOscilloscope(QMainWindow):
             
             def draw(target_plot, col, color, visible=True):
                 QApplication.processEvents()
-                curve = pg.PlotCurveItem(x=self.time_axis, y=self.df[col].values, pen=pg.mkPen(color, width=1), connect='finite')
-                if hasattr(curve, 'setDownsampling'): curve.setDownsampling(auto=True, method='peak')
-                if hasattr(curve, 'setClipToView'): curve.setClipToView(True)
+                curve = pg.PlotDataItem(
+                    x=self.time_axis, y=self.df[col].values,
+                    pen=pg.mkPen(color, width=1), connect='finite',
+                    autoDownsample=False,
+                )
                 
                 curve.setVisible(visible)
                 target_plot.addItem(curve)
+                # Enable clipping only after the curve belongs to its ViewBox.
+                # Keep all samples, including incomplete trailing groups.
+                curve.setClipToView(True)
                 
                 scatter = None
                 if show_dots:

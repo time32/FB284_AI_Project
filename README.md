@@ -1,44 +1,96 @@
 # EPOS Calculator Pro & Drive Monitor
 
-这是一个专为工业自动化工程师设计的实用工具集。它包含两个核心模块：**EPOS 参数计算器**和 **Profinet 驱动状态监控器**。该工具旨在简化 FB284 (Telegram 111) 的参数配置与调试过程。
+面向工业自动化工程师的 FB284 / EPOS 参数计算、报文位解析和离线波形分析工具。
 
-## 📂 项目结构
+A Python desktop toolkit for EPOS parameter calculations, drive control/status word inspection, and recorded waveform analysis.
 
-* **`FB284calculate_AI.py`**: 主程序入口。提供机械参数计算、电子齿轮比计算以及速度/加减速单位换算功能。
-* **`gui_AI.py`**: 状态监控模块。提供控制字 (STW) 和状态字 (ZSW) 的位级 (Bit-level) 可视化监控与模拟。
-* **`draw.py`**: 波形分析器。
-* **`svg_code_to_png.ico`**: 应用程序图标文件。
+## 功能
 
-## ✨ 主要功能
+| 模块 | 功能 | 启动入口 |
+| --- | --- | --- |
+| EPOS 计算器 | 电子齿轮比、机械比、LU 换算、设定和反馈速度、加减速时间 | `FB284calculate_AI.py` |
+| 驱动状态面板 | STW / ZSW 等字段的位解析、十六进制输入、状态对比、报文参考 | 计算器中的“状态监控”按钮 |
+| 波形分析器 | 数值 CSV 导入、分轴显示、光标、统计、高低字合并 | `draw.py` 或状态面板中的波形工具按钮 |
 
-### 1. ⚙️ EPOS 计算助手 (Calculator)
-* **多机构模型支持**：支持线性机构（丝杠）和旋转机构（转台/皮带）的参数计算。
-* **单位自动换算**：自动计算电机转速 (RPM) 与负载实际速度 (mm/s 或 °/s) 之间的关系。
-* **LU 转换**：一键计算负载单圈位置指令 (LU) 和电子齿轮比。
-* **时间计算**：根据速度和加速度倍率，精确计算 EPOS 和 JOG 的加减速时间。
+状态面板通过手动输入解释数据，波形模块读取本地记录文件。当前版本没有 PLC 或驱动器的实时通信接口。
 
-### 2. 📊 驱动状态监控 (Drive Monitor)
-* **位级解析**：直观展示 STW1, ZSW1, POS_STW1/2, POS_ZSW1/2 等报文的每一位状态 (Bit 0-15)。
-* **交互式控制**：点击列表行可直接翻转位状态，支持 16 进制 (Hex) 和 10 进制数值的自动反算与输入。
-* **对比模式**：支持双列对比，方便分析状态变化。
-* **智能复位**：切换显示内容时自动清除旧数据，防止误导。
+## 安装与启动
 
-### 3. 📈 波形分析器 (Waveform Analyzer)
-* **高性能渲染**：支持 CSV/TXT 格式的大数据量波形流畅显示。
-* **智能分析**：
-  - **分轴/合并显示**：支持多通道独立坐标轴。
-  - **数据合并**：支持将高低 16 位 (High/Low Word) 合并为 32 位整型。
-  - **光标测量**：提供 X/Y 轴十字光标及差值测量 (ΔX, ΔY)。
-  - **Hex 模式**：Y 轴支持十六进制显示，方便分析状态字。
+建议使用 Windows 和 Python 3.10–3.12。计算器与状态面板使用 Tkinter，波形分析器使用 PyQt5。完整依赖列在 `requirements.txt` 中。
 
-## 🚀 如何运行
+在 PowerShell 中运行以下命令。使用虚拟环境的 Python 路径，无需修改脚本执行策略。
 
-### 环境要求
-* Python 3.x
-* 标准库 (tkinter, math, ctypes, os, sys) - 无需安装第三方 pip 包。
+```powershell
+git clone https://github.com/time32/FB284_AI_Project.git
+cd FB284_AI_Project
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe FB284calculate_AI.py
+```
 
-### 启动方式
-直接运行主程序即可启动计算器，并通过界面上的“状态监控”按钮打开监控面板：
+单独打开波形分析器可运行以下命令。
 
-```bash
-python FB284calculate_AI.py
+```powershell
+.\.venv\Scripts\python.exe draw.py
+```
+
+计算器和状态面板的基本位解析无需安装波形依赖。Pillow 用于图示查看。Word COM 读取路径是可选功能，需要 Windows、可用的 Microsoft Word 和 `requirements-word.txt` 中的依赖。普通 CSV 无需 Word。
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-word.txt
+```
+
+Linux 上需安装发行版提供的 Tk 包才能运行计算器，例如 Ubuntu 的 `python3-tk`。Windows 特定的 Word COM 功能在其他平台不可用。
+
+## 快速体验
+
+### EPOS 计算
+
+可使用下列输入检查当前实现的换算结果。
+
+| 输入 | 示例值 |
+| --- | --- |
+| 编码器分辨率 | 8388608 |
+| 电子齿轮比分子 / 分母 | 8388608 / 10000 |
+| 机械比分子 / 分母 | 10 / 1 |
+| 丝杠导程 | 10 mm |
+| 设定速度 | 600，单位为 1000 LU/min |
+| 速度倍率 | 100% |
+
+对应的电机速度为 60 RPM，负载线速度为 1 mm/s，电机单圈位置指令为 10000 LU。[计算说明](docs/calculations.md)记录了当前代码的公式、单位和测试范围。
+
+### 状态字
+
+在状态面板中输入 `16#0401`、`0x401` 或 `1025`，可查看第 0 位和第 10 位的状态。点击位行可切换数值，打开对比窗口可比较两个数值。
+
+### 波形
+
+运行 `draw.py`，点击“导入”并选择 [`examples/demo_waveform.csv`](examples/demo_waveform.csv)。将“采样(ms)”设为 `2.000`。时间轴按行号乘以采样间隔生成，每一列作为一个信号。
+
+示例包含合成速度、状态字和位置高低字，便于体验显示与合并功能。它不代表真实设备采集结果。使用“合并数据”可将 `Position_High` 和 `Position_Low` 合并成有符号 32 位位置值。
+
+CSV 的首行为列名，后续行为数值，使用逗号分隔，支持 UTF-8 和 GBK 编码。`.txt` 扩展名也可选择，但普通读取路径仍要求相同的逗号分隔格式。空单元格会成为缺失值。
+
+![合成示例波形](docs/images/waveform-demo.png)
+
+## 开发与验证
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe tools/check_tk_startup.py
+.\.venv\Scripts\python.exe -m py_compile FB284calculate_AI.py gui_AI.py draw.py
+```
+
+波形测试使用 Qt 的离屏模式，不会打开桌面窗口。测试覆盖计算示例、状态字输入、32 位值精度、窄脉冲、字合并和视图切换。[验证记录](docs/validation.md)说明本地执行结果及尚未覆盖的环境。GitHub Actions 配置会在推送或 PR 时执行测试。
+
+## 贡献与维护
+
+欢迎提交可复现的 Bug、匿名化样例或 PR。请阅读 [贡献说明](CONTRIBUTING.md)、[维护计划](docs/maintenance.md)和[变更记录](CHANGELOG.md)。
+
+项目处于早期阶段，目前没有已确认的外部用户或部署案例。欢迎通过 Issue 提供真实反馈。
+
+## 参考与许可
+
+本项目独立维护。FB284 / SINA_POS 和标准报文 111 的背景可参考 [Siemens SINAMICS 功能块资料](https://support.industry.siemens.com/cs/ww/en/view/109475044)。测试验证当前软件行为，设备应用仍需按具体驱动器手册核对参数和单位。
+
+原创代码采用 [MIT 许可证](LICENSE)。已有图示等材料的来源和授权状态见 [第三方材料说明](THIRD_PARTY_NOTICES.md)。
